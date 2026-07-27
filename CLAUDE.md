@@ -893,3 +893,61 @@ created, set `enable_agent_runtime = true` (and `container_image_uri`),
 apply - the first real, invokable AgentCore Runtime. Real AWS action
 (image push + apply), should be confirmed with the user first, not
 auto-run.
+
+### Auto-sync RAG pipeline: S3 → Knowledge Base ingestion (2026-07-13)
+
+Closed the "manual ingestion" gap flagged throughout this doc and in
+`data/knowledge_base_store.py`'s `ensure_seeded()` docstring - the *initial*
+document upload to the S3 docs bucket is still a separate, manual/CI step
+(unchanged), but every upload/delete **after** that now auto-syncs the
+Knowledge Base without a manual `start_ingestion_job` call. Adapted from a
+reference article's S3→SQS→Lambda→`bedrock-agent:StartIngestionJob` pattern
+(dev.to/suhas_mallesh) to this repo's own conventions - confirmed via a
+full-repo search that no SQS queue or `aws_s3_bucket_notification` existed
+anywhere before this, a net-new capability, not a fix.
+
+New: `infra/terraform/modules/kb-ingestion-sync/` (SQS queue + DLQ, S3
+bucket notification, Lambda + event source mapping - `batch_size=10` +
+`maximum_batching_window_in_seconds=300` is the sole debounce mechanism,
+so many rapid S3 events collapse into one ingestion job since Bedrock only
+allows one running job per data source at a time; the reference article's
+extra SQS-level `delay_seconds` was deliberately dropped as redundant with
+this AWS-native mechanism - user-confirmed choice). Lambda handler
+(`sync_src/handler.py`) catches `ConflictException` from a still-running
+job as a success (ingestion is incremental, the running job already covers
+the new files), any other `ClientError` re-raises so SQS redrives to the
+DLQ after 3 attempts.
+
+**IAM decision (user-confirmed, surfaced explicitly rather than picked
+silently)**: `modules/iam/kb_ingestion_sync_role.tf`'s
+`bedrock:StartIngestionJob` statement is wildcarded to
+`knowledge-base/*` rather than scoped to the real KB ARN - the real ARN
+doesn't exist until Pass 2 (`module.knowledge_base`), but this role is
+created in Pass 1 (`modules/iam`), and scoping it precisely would recreate
+the exact iam↔knowledge_base module cycle already solved once for
+OpenSearch's access policy (see `modules/opensearch-access-policy`'s own
+history above). Accepted trade-off: grants the ability to *trigger*
+ingestion jobs account-wide, not read/write KB content. The role's SQS
+permissions use the same predictable-ARN-by-naming-convention precedent as
+`lambda_execution_role.tf`'s `CloudWatchLogsOwnFunctions` statement, so no
+new cross-module ARN wiring was needed there either.
+
+DLQ failures alert through the *existing* shared `aws_sns_topic.alarms` in
+`modules/observability` (new `kb_ingestion_dlq_depth` alarm, gated on
+`var.kb_ingestion_dlq_name != ""`) rather than a new topic - user-confirmed,
+one place to subscribe.
+
+Wired into all three environments identically (`module.kb_ingestion_sync`,
+`count = var.enable_knowledge_base ? 1 : 0`, alongside `module.knowledge_base`
+in the existing Pass-2 block) - modules stay environment-agnostic per this
+repo's own "Adding a 4th environment" convention, only tfvars differ.
+`infra/terraform/README.md`'s Pass-2 section and Settings-mapping table
+updated to reflect ongoing sync now being automatic.
+
+**Verified so far**: `terraform fmt -recursive` clean. `terraform validate`
+- see below for per-environment result. **Not yet applied to real AWS** -
+per this project's own discipline (3+ real apply-time bugs so far were
+never caught by `validate` alone), a real `terraform plan` dry-run against
+dev and an actual apply + live test (drop a file in the docs bucket, watch
+`start_ingestion_job` fire) are the next steps, both requiring the user's
+explicit go-ahead before running.

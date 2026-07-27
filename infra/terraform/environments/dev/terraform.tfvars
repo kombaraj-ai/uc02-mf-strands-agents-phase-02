@@ -4,7 +4,7 @@ environment = "dev"
 
 # --- Phased-apply gates: leave both false on the first apply -------------
 enable_knowledge_base = true
-enable_agent_runtime  = false
+enable_agent_runtime  = true
 container_image_uri   = "766354255780.dkr.ecr.us-east-1.amazonaws.com/amc-orchestrator-dev-agent-runtime:v1"
 
 # Cheapest option for dev - creates zero OpenSearch resources at all (see

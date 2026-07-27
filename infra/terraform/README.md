@@ -123,11 +123,21 @@ terraform apply
 ```
 
 Creates: the vector index (`modules/opensearch-index` or `modules/s3-vectors`,
-whichever `vector_store_backend` selects) and the Bedrock Knowledge Base +
-S3 data source (`modules/knowledge-base`), empty - document ingestion is a
-separate, later step, not part of this Terraform, and is identical
-regardless of which vector-store backend was chosen (it uploads to the same
-S3 docs bucket either way).
+whichever `vector_store_backend` selects), the Bedrock Knowledge Base + S3
+data source (`modules/knowledge-base`), empty, and the auto-sync pipeline
+(`modules/kb-ingestion-sync` - an SQS queue + DLQ + Lambda wired to the docs
+bucket's `s3:ObjectCreated:*`/`s3:ObjectRemoved:*` events, which calls
+`bedrock-agent:StartIngestionJob` whenever a document changes). The *first*
+upload of documents to the S3 docs bucket is still a separate, manual/CI
+step (this Terraform only provisions the bucket, never populates it) - but
+every upload/delete after that re-syncs the Knowledge Base automatically
+within `maximum_batching_window_seconds` (default 5 minutes), no manual
+`start_ingestion_job` call needed. See `modules/kb-ingestion-sync/main.tf`
+for the SQS batching design and `modules/iam/kb_ingestion_sync_role.tf` for
+why its `bedrock:StartIngestionJob` permission is wildcarded to
+`knowledge-base/*` rather than scoped to one KB ARN (avoids the same
+iam↔knowledge_base module cycle already solved once for OpenSearch's access
+policy).
 
 ### Pass 3 — the agent runtime itself
 
@@ -219,7 +229,7 @@ scoped out - see `CLAUDE.md`'s Phase 02 notes):
 | `opensearch_collection_endpoint`  | *(none)*                          | not consumed directly - qual data goes through the Knowledge Base's `Retrieve` API instead of raw OpenSearch queries |
 | `gateway_url`                     | *(none)*                          | deferred - agents still call tools in-process, not via the Gateway |
 | `memory_id`                       | *(none)*                          | deferred - AgentCore Memory not yet wired into the graph |
-| `kb_docs_bucket_name`             | *(none)*                          | not app config - document ingestion is a separate manual/CI step |
+| `kb_docs_bucket_name`             | *(none)*                          | not app config - the *initial* document upload is a separate manual/CI step, but ongoing sync after that is automatic (`modules/kb-ingestion-sync`) |
 | `ecr_repository_url`              | *(none)*                          | CI/CD variable, not app config |
 | `agent_runtime_arn`               | *(none)*                          | CI/CD variable, not app config |
 
