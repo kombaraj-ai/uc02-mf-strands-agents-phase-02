@@ -439,3 +439,127 @@ equities into short-term corporate bonds) that a correct response should
 cite directly rather than paraphrase generically; it has also been observed
 needing a real revise/re-check cycle (multiple `compliance_attempts`) before
 reaching APPROVED, not a first-pass rubber stamp.
+
+---
+
+## 10. Tearing down all dev resources (keeping the Terraform state bucket)
+
+Tears down everything `environments/dev` manages, while leaving the
+Terraform state S3 bucket (`amc-orchestrator-tfstate-<account-id>`)
+untouched — that bucket belongs entirely to the separate `bootstrap/` root
+module (its own local state, no reference from `environments/dev` at all),
+so a plain `terraform destroy` run from inside `environments/dev` is
+graph-isolated from it. Just don't run `destroy` from inside `bootstrap/`.
+
+This is a second teardown of this environment. The first one (documented in
+`CLAUDE.md`) hit real "won't delete non-empty resource" errors on the ECR
+repo, the S3 docs bucket, and the OpenSearch index, because those modules
+didn't set `force_delete`/`force_destroy` yet at the time. That's since been
+fixed and committed (`modules/ecr`, `modules/s3-kb-docs`,
+`modules/opensearch-index`, and `modules/s3-vectors` all set
+`force_delete`/`force_destroy = true` now), and dev was re-applied under
+those fixed modules — so a single `terraform destroy` should now work
+cleanly in one shot, without the manual AWS-API cleanup dance from last
+time. Verify for real anyway rather than trusting that blindly.
+
+### Step 1 — confirm identity and current state
+
+```powershell
+cd infra/terraform/environments/dev
+aws sts get-caller-identity          # confirm account 766354255780
+terraform state list                 # sanity-check what's currently deployed
+```
+
+### Step 2 — dry-run the destroy plan
+
+```powershell
+terraform plan -destroy -out="devdestroy.tfplan"
+```
+
+Read through the resource list before proceeding. Confirm:
+- Nothing referencing the state bucket or `bootstrap/` appears (expected —
+  dev's graph has no path to it).
+- The expected modules show up: `dynamodb`, `ecr`, `s3_kb_docs`, `iam`,
+  `lambda_tools`, `s3_vectors[0]`, `knowledge_base[0]`,
+  `kb_ingestion_sync[0]`, `agentcore_memory`, `agentcore_gateway`,
+  `agentcore_runtime[0]`, `observability`. `opensearch_serverless`/
+  `opensearch_access_policy`/`opensearch_index` should show 0 resources
+  (current backend is `s3_vectors`, not `opensearch`).
+
+### Step 3 — run the actual destroy
+
+```powershell
+terraform apply -destroy "devdestroy.tfplan"
+```
+
+Terraform computes destroy order from the dependency graph automatically
+(reverse of apply order) — no manual `-target` staging needed. Expect this
+to take several minutes; the AgentCore Runtime/Gateway/Memory resources and
+the Knowledge Base are the newer, less battle-tested resource types here.
+
+**If it hangs or errors on a specific resource**, don't blindly retry —
+identify which resource and fall back per resource class (same pattern as
+the earlier teardown in `CLAUDE.md`):
+- ECR "not empty": `aws ecr batch-delete-image` for remaining digests, then
+  retry — `force_delete = true` should make this unnecessary now.
+- S3 bucket "not empty" (versioned): `aws s3api list-object-versions` +
+  `delete-objects` to purge all versions — `force_destroy = true` should
+  make this unnecessary now too.
+- Any S3 Vectors/AOSS-style REST edge case: use the `aws s3vectors` CLI (or
+  a direct signed API call) to inspect/delete content directly.
+- A stuck `aws_bedrockagentcore_agent_runtime` destroy tied to VPC-mode ENI
+  locking is a known closed/not-planned AWS provider bug — this repo uses
+  `PUBLIC` network mode everywhere, so it shouldn't apply, but worth a
+  `terraform state show 'module.agentcore_runtime[0].aws_bedrockagentcore_agent_runtime.amc_orchestrator'`
+  check if the runtime destroy specifically stalls.
+
+### Step 4 — verify against real AWS, not just Terraform state
+
+```powershell
+terraform state list     # should print nothing
+```
+
+Then independently confirm via AWS CLI/boto3 (don't just trust
+`terraform state list`):
+
+```powershell
+aws ecr describe-repositories --region us-east-1                      # runtime repo gone
+aws s3 ls | Select-String amc-orchestrator                            # only the *-tfstate-* bucket left
+aws dynamodb list-tables --region us-east-1                           # quant-metrics table gone
+aws sqs list-queues --region us-east-1                                # ingestion-sync queue/DLQ gone
+aws lambda list-functions --region us-east-1 --query "Functions[?contains(FunctionName,'amc-orchestrator')]"
+
+uv run python -c "
+import boto3
+kb = boto3.client('bedrock-agent', region_name='us-east-1')
+print(kb.list_knowledge_bases())
+rt = boto3.client('bedrock-agentcore-control', region_name='us-east-1')
+print(rt.list_agent_runtimes())
+"
+```
+
+### Step 5 — confirm the state bucket survived, untouched
+
+```powershell
+aws s3api get-bucket-versioning --bucket amc-orchestrator-tfstate-766354255780
+aws s3 ls s3://amc-orchestrator-tfstate-766354255780/dev/
+```
+
+The `dev/terraform.tfstate` object will still exist and will now just
+describe an empty state — that's correct. The *bucket* and this
+environment's state *file* are meant to survive; only the *resources* that
+state used to describe are gone.
+
+### Step 6 — reset the phase gates (recommended, not required)
+
+Leaves the repo in the same "nothing deployed, ready for a fresh Pass 1"
+state its own comments describe:
+
+```hcl
+enable_knowledge_base = false
+enable_agent_runtime  = false
+```
+
+Leave `vector_store_backend`/other settings as-is so a future re-apply
+follows the same phased-pass flow documented in
+`infra/terraform/README.md`.
