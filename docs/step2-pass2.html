@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pass 2 Apply — New AWS Resource Relationships</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1b1f24;
+    --muted: #6b7280;
+    --box-bg: #f7f8fa;
+    --box-border: #374151;
+    --dashed-border: #9ca3af;
+    --accent: #b45309;
+    --accent-bg: #fef3e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171c;
+      --fg: #e5e7eb;
+      --muted: #9aa4b2;
+      --box-bg: #1d232b;
+      --box-border: #9aa4b2;
+      --dashed-border: #5b6472;
+      --accent: #f0a94e;
+      --accent-bg: #3a2c14;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14171c;
+    --fg: #e5e7eb;
+    --muted: #9aa4b2;
+    --box-bg: #1d232b;
+    --box-border: #9aa4b2;
+    --dashed-border: #5b6472;
+    --accent: #f0a94e;
+    --accent-bg: #3a2c14;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    margin: 0;
+    padding: 28px 20px 40px;
+  }
+  h1 {
+    font-size: 1.25rem;
+    margin: 0 0 4px;
+  }
+  p.lede {
+    color: var(--muted);
+    margin: 0 0 24px;
+    max-width: 900px;
+    line-height: 1.5;
+  }
+  figure {
+    margin: 0 auto;
+    max-width: 1280px;
+  }
+  .diagram-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--dashed-border);
+    border-radius: 10px;
+    background: var(--box-bg);
+    padding: 8px;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 1280px;
+  }
+  figcaption {
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    margin-top: 12px;
+    max-width: 900px;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    margin-top: 16px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 22px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+  .swatch.new { background: var(--box-bg); border: 1.5px solid var(--box-border); }
+  .swatch.existing { background: var(--box-bg); border: 1.5px dashed var(--dashed-border); }
+  .swatch.accent { background: var(--accent-bg); border: 1.5px solid var(--accent); }
+  .swatch.line { border: none; background: none; border-top: 2px solid var(--fg); height: 0; }
+  .swatch.dash { border: none; background: none; border-top: 2px dashed var(--fg); height: 0; }
+
+  .box-new rect { fill: var(--box-bg); stroke: var(--box-border); stroke-width: 1.5; }
+  .box-existing rect { fill: var(--box-bg); stroke: var(--dashed-border); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .box-accent rect { fill: var(--accent-bg); stroke: var(--accent); stroke-width: 2; }
+  .title-text { fill: var(--fg); font-size: 13px; font-weight: 600; text-anchor: middle; }
+  .sub-text { fill: var(--muted); font-size: 9.5px; text-anchor: middle; }
+  .edge { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+  .edge-dashed { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+  .edge-label { fill: var(--fg); font-size: 10.5px; text-anchor: middle; }
+  .edge-label-muted { fill: var(--muted); font-size: 10px; text-anchor: middle; font-style: italic; }
+  .label-bg { fill: var(--box-bg); }
+</style>
+</head>
+<body>
+
+<h1>Pass 2 Apply — New AWS Resource Relationships (dev)</h1>
+<p class="lede">
+  What the 13 resources in the Pass&nbsp;2 <code>terraform plan</code> actually
+  connect to and why: an S3-triggered pipeline that keeps the Bedrock
+  Knowledge Base in sync, and two CloudWatch alarms watching its failure paths.
+</p>
+
+<figure>
+  <div class="diagram-wrap">
+    <svg viewBox="0 0 1280 620" role="img" aria-label="An existing S3 docs bucket triggers an SQS queue on object create or remove events. An event source mapping batches those messages into the ingestion-sync Lambda, which writes logs to CloudWatch, calls Bedrock's StartIngestionJob against the Knowledge Base data source, and redrives failed messages to a dead-letter queue after 3 attempts. The Knowledge Base stores and queries vectors in an S3 Vectors index backed by an S3 Vectors bucket, the dev-only cost-saving alternative to OpenSearch Serverless. A CloudWatch alarm watches the dead-letter queue depth and another watches the Lambda's error rate.">
+
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="currentColor"></path>
+        </marker>
+      </defs>
+
+      <!-- ===== Row 1 : main pipeline ===== -->
+
+      <!-- S3 Docs Bucket (existing, Pass 1, for context) -->
+      <g class="box-existing">
+        <rect x="30" y="60" width="190" height="80" rx="8"></rect>
+      </g>
+      <text class="title-text" x="125" y="90">
+        <tspan x="125">S3 Docs Bucket</tspan>
+      </text>
+      <text class="sub-text" x="125" y="128">existing • module.s3_kb_docs (Pass 1)</text>
+
+      <!-- SQS events -->
+      <g class="box-new">
+        <rect x="280" y="60" width="190" height="80" rx="8"></rect>
+      </g>
+      <text class="title-text" x="375" y="90">
+        <tspan x="375">SQS Queue</tspan>
+        <tspan x="375" dy="17">events</tspan>
+      </text>
+      <text class="sub-text" x="375" y="128">module.kb_ingestion_sync[0]</text>
+
+      <!-- Lambda ingestion_sync -->
+      <g class="box-new">
+        <rect x="530" y="60" width="190" height="80" rx="8"></rect>
+      </g>
+      <text class="title-text" x="625" y="90">
+        <tspan x="625">Lambda Function</tspan>
+        <tspan x="625" dy="17">ingestion_sync</tspan>
+      </text>
+      <text class="sub-text" x="625" y="128">module.kb_ingestion_sync[0]</text>
+
+      <!-- KB Data Source -->
+      <g class="box-new">
+        <rect x="780" y="60" width="190" height="80" rx="8"></rect>
+      </g>
+      <text class="title-text" x="875" y="90">
+        <tspan x="875">KB Data Source</tspan>
+        <tspan x="875" dy="17">fund_commentary_docs</tspan>
+      </text>
+      <text class="sub-text" x="875" y="128">module.knowledge_base[0]</text>
+
+      <!-- Knowledge Base -->
+      <g class="box-new">
+        <rect x="1030" y="60" width="190" height="80" rx="8"></rect>
+      </g>
+      <text class="title-text" x="1125" y="90">
+        <tspan x="1125">Knowledge Base</tspan>
+        <tspan x="1125" dy="17">fund_commentary</tspan>
+      </text>
+      <text class="sub-text" x="1125" y="128">module.knowledge_base[0]</text>
+
+      <!-- ===== Row 2 ===== -->
+
+      <!-- Alarm: Lambda Errors -->
+      <g class="box-new">
+        <rect x="280" y="220" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="375" y="246">
+        <tspan x="375">CloudWatch Alarm</tspan>
+        <tspan x="375" dy="17">Lambda Errors</tspan>
+      </text>
+      <text class="sub-text" x="375" y="278">module.observability</text>
+
+      <!-- CloudWatch Log Group -->
+      <g class="box-new">
+        <rect x="530" y="220" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="625" y="246">
+        <tspan x="625">CloudWatch</tspan>
+        <tspan x="625" dy="17">Log Group</tspan>
+      </text>
+      <text class="sub-text" x="625" y="278">module.kb_ingestion_sync[0]</text>
+
+      <!-- S3 Vectors Index (accent) -->
+      <g class="box-accent">
+        <rect x="1030" y="220" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="1125" y="246">
+        <tspan x="1125">S3 Vectors Index</tspan>
+        <tspan x="1125" dy="17">kb_vector_index</tspan>
+      </text>
+      <text class="sub-text" x="1125" y="278">module.s3_vectors[0] • dev-only</text>
+
+      <!-- ===== Row 3 ===== -->
+
+      <!-- SQS DLQ -->
+      <g class="box-new">
+        <rect x="530" y="370" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="625" y="396">
+        <tspan x="625">SQS Queue</tspan>
+        <tspan x="625" dy="17">dlq (dead-letter)</tspan>
+      </text>
+      <text class="sub-text" x="625" y="428">module.kb_ingestion_sync[0]</text>
+
+      <!-- S3 Vectors Bucket (accent) -->
+      <g class="box-accent">
+        <rect x="1030" y="370" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="1125" y="396">
+        <tspan x="1125">S3 Vectors</tspan>
+        <tspan x="1125" dy="17">Vector Bucket</tspan>
+      </text>
+      <text class="sub-text" x="1125" y="428">module.s3_vectors[0] • dev-only</text>
+
+      <!-- ===== Row 4 ===== -->
+
+      <!-- Alarm: DLQ Depth -->
+      <g class="box-new">
+        <rect x="530" y="520" width="190" height="70" rx="8"></rect>
+      </g>
+      <text class="title-text" x="625" y="546">
+        <tspan x="625">CloudWatch Alarm</tspan>
+        <tspan x="625" dy="17">DLQ Depth</tspan>
+      </text>
+      <text class="sub-text" x="625" y="578">module.observability</text>
+
+      <!-- ===== Edges ===== -->
+
+      <!-- a: S3 Bucket -> SQS events -->
+      <path class="edge" d="M220,100 L280,100" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="222" y="72" width="56" height="14"></rect>
+      <text class="edge-label" x="250" y="82">events</text>
+      <rect class="label-bg" x="196" y="86" width="104" height="14"></rect>
+      <text class="edge-label" x="248" y="96">ObjectCreated /</text>
+      <rect class="label-bg" x="196" y="100" width="104" height="14"></rect>
+      <text class="edge-label" x="248" y="110">ObjectRemoved</text>
+
+      <!-- b: SQS events -> Lambda -->
+      <path class="edge" d="M470,100 L530,100" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="440" y="72" width="120" height="14"></rect>
+      <text class="edge-label" x="500" y="82">batch 10 / 300s</text>
+      <rect class="label-bg" x="440" y="86" width="120" height="14"></rect>
+      <text class="edge-label" x="500" y="96">event source mapping</text>
+
+      <!-- c: Lambda -> KB Data Source -->
+      <path class="edge" d="M720,100 L780,100" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="695" y="72" width="110" height="14"></rect>
+      <text class="edge-label" x="750" y="82">StartIngestionJob</text>
+      <rect class="label-bg" x="695" y="86" width="110" height="14"></rect>
+      <text class="edge-label" x="750" y="96">(bedrock-agent API)</text>
+
+      <!-- d: KB Data Source -> Knowledge Base -->
+      <path class="edge" d="M970,100 L1030,100" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="950" y="80" width="70" height="14"></rect>
+      <text class="edge-label" x="985" y="90">ingests into</text>
+
+      <!-- e: Lambda -> Log Group -->
+      <path class="edge" d="M625,140 L625,220" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="630" y="172" width="70" height="14"></rect>
+      <text class="edge-label" x="665" y="182" text-anchor="start">writes logs</text>
+
+      <!-- f: Lambda -> DLQ (routed right of the Log Group / DLQ column) -->
+      <path class="edge" d="M720,110 L755,110 L755,405 L720,405" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="758" y="230" width="110" height="14"></rect>
+      <text class="edge-label" x="763" y="240" text-anchor="start">after 3 failed</text>
+      <rect class="label-bg" x="758" y="244" width="110" height="14"></rect>
+      <text class="edge-label" x="763" y="254" text-anchor="start">attempts (redrive)</text>
+
+      <!-- g: Knowledge Base -> S3 Vectors Index -->
+      <path class="edge" d="M1125,140 L1125,220" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="1130" y="172" width="100" height="14"></rect>
+      <text class="edge-label" x="1180" y="182" text-anchor="start">stores / queries</text>
+
+      <!-- h: S3 Vectors Index -> S3 Vectors Bucket -->
+      <path class="edge" d="M1125,290 L1125,370" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="1130" y="322" width="65" height="14"></rect>
+      <text class="edge-label" x="1163" y="332" text-anchor="start">backed by</text>
+
+      <!-- i: DLQ -> Alarm DLQ Depth -->
+      <path class="edge" d="M625,440 L625,520" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="630" y="472" width="170" height="14"></rect>
+      <text class="edge-label" x="716" y="482" text-anchor="start">ApproxNumMessagesVisible</text>
+
+      <!-- j: Lambda -> Alarm Lambda Errors (monitoring, not data flow) -->
+      <path class="edge-dashed" d="M555,140 L440,220" marker-end="url(#arrow)"></path>
+      <rect class="label-bg" x="410" y="168" width="90" height="14"></rect>
+      <text class="edge-label-muted" x="455" y="178">Errors metric</text>
+
+    </svg>
+  </div>
+
+  <div class="legend">
+    <div class="legend-item"><span class="swatch new"></span> created in this apply (Pass 2)</div>
+    <div class="legend-item"><span class="swatch existing"></span> existing resource, shown for context (Pass 1)</div>
+    <div class="legend-item"><span class="swatch accent"></span> S3 Vectors — dev-only backend, cheaper than OpenSearch Serverless</div>
+    <div class="legend-item"><span class="swatch line"></span> data flow</div>
+    <div class="legend-item"><span class="swatch dash"></span> CloudWatch metric watch (monitoring, not data flow)</div>
+  </div>
+
+  <figcaption>
+    A document dropped into (or removed from) the existing S3 docs bucket fires an
+    <code>s3_bucket_notification</code> into the <code>events</code> SQS queue (guarded by an
+    <code>sqs_queue_policy</code> granting S3 publish rights). An
+    <code>aws_lambda_event_source_mapping</code> batches those messages (up to 10, or every 5
+    minutes) into the <code>ingestion_sync</code> Lambda, which logs to CloudWatch and calls
+    Bedrock's <code>StartIngestionJob</code> against the Knowledge Base's data source — a
+    still-running job is treated as success rather than an error, since ingestion is incremental.
+    Messages that fail 3 times redrive to the dead-letter queue. The Knowledge Base itself reads
+    and writes embeddings through the S3 Vectors index/bucket pair (highlighted) — the
+    cost-saving, dev-only alternative to an OpenSearch Serverless collection. Two CloudWatch
+    alarms close the loop: one watches the DLQ for stuck messages, the other watches the Lambda's
+    own error rate.
+  </figcaption>
+</figure>
+
+</body>
+</html>
