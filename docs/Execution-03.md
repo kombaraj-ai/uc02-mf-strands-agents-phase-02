@@ -563,3 +563,20 @@ enable_agent_runtime  = false
 Leave `vector_store_backend`/other settings as-is so a future re-apply
 follows the same phased-pass flow documented in
 `infra/terraform/README.md`.
+
+### Verification checklist (from an actual teardown run, 2026-08-08)
+
+Confirmed clean via the Step 4/5 checks above after following Steps 1-3:
+
+| Check | Result |
+|---|---|
+| `terraform state list` (dev) | Empty — no resources left in Terraform's view |
+| ECR repos | `amc-orchestrator-dev-agent-runtime` gone (only unrelated repos remain) |
+| S3 buckets | Docs bucket + vectors bucket both gone — **only** `amc-orchestrator-tfstate-766354255780` remains |
+| DynamoDB | `amc-orchestrator-dev-quant-metrics` gone |
+| SQS | 0 queues account-wide — ingestion-sync events queue + DLQ both gone |
+| Lambda | No `amc-orchestrator*` functions left |
+| Bedrock Knowledge Base | Gone (`list_knowledge_bases` returns empty) |
+| AgentCore Runtime | Gone — remaining runtimes are all unrelated other projects |
+| AgentCore Gateway / Memory | Gone — same, only unrelated projects remain |
+| **State bucket** | **Survived, untouched** — versioning still `Enabled`, `dev/terraform.tfstate` present and describes the now-empty state |
