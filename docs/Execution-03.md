@@ -353,8 +353,13 @@ print(result)
 ## 8. Running via the Streamlit UI
 
 ```powershell
-uv sync --group ui
-uv run streamlit run src/amc_orchestrator/ui/streamlit_app.py
+# NOT `uv run streamlit run ...` directly - confirmed live (2026-08-08) that
+# streamlit lives in the `ui` dependency-group (not the main `dependencies`
+# list), so a bare `uv run` doesn't sync it; and even with `--group ui`,
+# invoking the `streamlit` console-script shim directly hits a uv 0.7.13 bug
+# ("Failed to canonicalize script path") resolving .venv\Scripts\streamlit.exe.
+# `python -m streamlit` sidesteps the shim entirely and works.
+uv run --group ui python -m streamlit run src/amc_orchestrator/ui/streamlit_app.py
 ```
 
 Opens at `http://localhost:8501`. In the sidebar:

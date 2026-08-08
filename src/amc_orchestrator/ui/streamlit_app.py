@@ -91,7 +91,11 @@ def fetch_json(base_url: str, path: str, timeout: float = 3.0) -> dict[str, Any]
     try:
         response = httpx.get(f"{base_url}{path}", timeout=timeout)
         return response.json()
-    except (httpx.ConnectError, httpx.TimeoutException, ValueError):
+    except (httpx.RequestError, ValueError):
+        # httpx.RequestError covers ConnectError/TimeoutException/
+        # UnsupportedProtocol/InvalidURL etc. - a malformed API base URL
+        # (e.g. pasting an ARN into that field while still on Local mode)
+        # must degrade to the "unreachable" badge, not crash the whole app.
         return None
 
 
