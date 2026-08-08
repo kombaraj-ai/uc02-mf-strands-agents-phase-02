@@ -71,7 +71,7 @@ cd ../environments/dev
 Copy-Item backend.hcl.example backend.hcl
 # Edit backend.hcl: fill in `bucket` (state_bucket_name) and `region` (state_bucket_region)
 
-terraform init -backend-config=backend.hcl
+terraform init -backend-config="backend.hcl"
 terraform plan
 terraform apply
 ```
@@ -123,10 +123,10 @@ the four mock funds' commentary text at `docs/mock-data/` (`doc_eqg1.txt`,
 
 ```powershell
 $bucket = terraform output -raw kb_docs_bucket_name
-aws s3 cp docs/mock-data/doc_eqg1.txt s3://$bucket/
-aws s3 cp docs/mock-data/doc_smc3.txt s3://$bucket/
-aws s3 cp docs/mock-data/doc_inc2.txt s3://$bucket/
-aws s3 cp docs/mock-data/doc_bln4.txt s3://$bucket/
+aws s3 cp ../../../../docs/mock-data/doc_eqg1.txt s3://$bucket/
+aws s3 cp ../../../../docs/mock-data/doc_smc3.txt s3://$bucket/
+aws s3 cp ../../../../docs/mock-data/doc_inc2.txt s3://$bucket/
+aws s3 cp ../../../../docs/mock-data/doc_bln4.txt s3://$bucket/
 ```
 
 Because the `kb-ingestion-sync` pipeline's S3 event notification fires on
@@ -140,7 +140,7 @@ confirm it completed (or trigger it immediately instead of waiting):
 ```powershell
 $kbId = terraform output -raw knowledge_base_id
 $dsId = (aws bedrock-agent list-data-sources --knowledge-base-id $kbId --query "dataSourceSummaries[0].dataSourceId" --output text)
-aws bedrock-agent start-ingestion-job --knowledge-base-id $kbId --data-source-id $dsId
+(Optional) aws bedrock-agent start-ingestion-job --knowledge-base-id $kbId --data-source-id $dsId
 aws bedrock-agent list-ingestion-jobs --knowledge-base-id $kbId --data-source-id $dsId
 ```
 
@@ -154,7 +154,16 @@ $region  = "us-east-1"   # the aws_region value from your terraform.tfvars
 # came from environments/dev, but the docker build context is the repo root.
 cd ../../../..   # from infra/terraform/environments/dev back to the repo root
 docker build --platform linux/arm64 -t "${repoUrl}:v1" .
-aws ecr get-login-password --region $region | docker login --username AWS --password-stdin $repoUrl
+
+# NOT `aws ecr get-login-password --region $region | docker login --username AWS
+# --password-stdin $repoUrl` directly - confirmed live (2026-08-08) that Windows
+# PowerShell 5.1's native pipeline mangles the long (1792-char) single-line token
+# in transit to a native process's stdin, causing `docker login` to fail with
+# "400 Bad Request" even with valid credentials/account/region. The exact same
+# command works from Git Bash or with `cmd /c`, since that avoids PowerShell's
+# pipeline entirely (a raw byte-stream pipe instead) - so route it through cmd:
+cmd /c "aws ecr get-login-password --region $region | docker login --username AWS --password-stdin $repoUrl"
+
 docker push "${repoUrl}:v1"
 cd infra/terraform/environments/dev   # back to the Terraform working directory
 ```
