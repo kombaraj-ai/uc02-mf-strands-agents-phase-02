@@ -580,3 +580,42 @@ Confirmed clean via the Step 4/5 checks above after following Steps 1-3:
 | AgentCore Runtime | Gone — remaining runtimes are all unrelated other projects |
 | AgentCore Gateway / Memory | Gone — same, only unrelated projects remain |
 | **State bucket** | **Survived, untouched** — versioning still `Enabled`, `dev/terraform.tfstate` present and describes the now-empty state |
+
+### Step 7 (optional) — also tearing down the Terraform state bucket itself
+
+Only do this if you want zero AWS resources left at all, including state
+history. This is permanent: once the bucket is gone, any future
+`environments/dev` (or `staging`/`prod`) apply needs `bootstrap` re-applied
+first to recreate a fresh state bucket (same deterministic,
+account-ID-suffixed name) before that environment can `init` again.
+
+```powershell
+cd infra/terraform/bootstrap
+terraform destroy
+```
+
+**Expect this to fail** with `BucketNotEmpty` on `aws_s3_bucket.state`:
+`bootstrap/main.tf`'s `aws_s3_bucket.state` never got a `force_destroy`
+argument (unlike `s3-kb-docs`/`s3-vectors`, which did), and the bucket has
+versioning enabled — the `dev/terraform.tfstate` object (plus its version
+history) blocks a plain `DeleteBucket`. Resolve it by manually emptying the
+bucket first, then re-running destroy:
+
+```powershell
+$bucket = "amc-orchestrator-tfstate-766354255780"
+
+# List + delete every object version and delete marker
+$versions = aws s3api list-object-versions --bucket $bucket --output json | ConvertFrom-Json
+foreach ($v in $versions.Versions) {
+    aws s3api delete-object --bucket $bucket --key $v.Key --version-id $v.VersionId | Out-Null
+}
+foreach ($m in $versions.DeleteMarkers) {
+    aws s3api delete-object --bucket $bucket --key $m.Key --version-id $m.VersionId | Out-Null
+}
+
+# Confirm it's actually empty now (should return nothing)
+aws s3api list-object-versions --bucket $bucket
+
+cd infra/terraform/bootstrap
+terraform destroy
+```
